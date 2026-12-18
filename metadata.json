@@ -1,0 +1,6 @@
+{
+  "name": "i9FIT Bangu Audio System",
+  "description": "Sistema de áudio e anúncios automáticos com Spotify Web Playback SDK e Audio Ducking para a recepção da academia i9FIT Bangu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
