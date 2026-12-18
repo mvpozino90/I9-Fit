@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   BellRing,
   History,
+  Library,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -16,8 +17,10 @@ import { AnnouncementCard } from './components/AnnouncementCard';
 import { AnnouncementModal } from './components/AnnouncementModal';
 import { SpotifySetupModal } from './components/SpotifySetupModal';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
+import { AudioLibraryModal } from './components/AudioLibraryModal';
 import { useAudioConsole } from './hooks/useAudioConsole';
-import { Announcement } from './types/audio';
+import { Announcement, LibraryAudioItem } from './types/audio';
+import { BUILTIN_AUDIO_LIBRARY } from './data/seeds';
 import {
   formatClockHMS,
   formatCountdown,
@@ -61,6 +64,8 @@ export default function App() {
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
   const [editingAnnouncement, setEditingAnnouncement] = useState<Announcement | null>(null);
+  const [presetLibraryItem, setPresetLibraryItem] = useState<LibraryAudioItem | null>(null);
+  const [libraryModalOpen, setLibraryModalOpen] = useState(false);
   const [spotifyModalOpen, setSpotifyModalOpen] = useState(false);
   const [duckingModalOpen, setDuckingModalOpen] = useState(false);
 
@@ -73,11 +78,20 @@ export default function App() {
 
   const openCreateModal = () => {
     setEditingAnnouncement(null);
+    setPresetLibraryItem(null);
     setAnnouncementModalOpen(true);
   };
 
   const openEditModal = (item: Announcement) => {
     setEditingAnnouncement(item);
+    setPresetLibraryItem(null);
+    setAnnouncementModalOpen(true);
+  };
+
+  const handleScheduleFromLibrary = (item: LibraryAudioItem) => {
+    setLibraryModalOpen(false);
+    setEditingAnnouncement(null);
+    setPresetLibraryItem(item);
     setAnnouncementModalOpen(true);
   };
 
@@ -335,7 +349,11 @@ export default function App() {
                         </span>
                         <span className="text-[11px] text-zinc-400">
                           {log.triggerMode === 'auto' ? 'Automático' : 'Teste Manual'} ·{' '}
-                          {log.sourceType === 'tts' ? 'Voz pt-BR' : 'Arquivo Áudio'}
+                          {log.sourceType === 'tts'
+                            ? 'Voz pt-BR'
+                            : log.sourceType === 'library'
+                              ? 'Biblioteca'
+                              : 'Arquivo Áudio'}
                           {log.status === 'error' && log.detail
                             ? ` · Erro: ${log.detail}`
                             : ''}
@@ -400,14 +418,25 @@ export default function App() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#FACC15] hover:bg-[#FFD000] text-[#0A0A0A] text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>Novo Anúncio</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setLibraryModalOpen(true)}
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-[#121212]/90 hover:bg-[#1C1C1F] border border-white/10 text-zinc-200 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Library className="w-4 h-4 text-[#FACC15]" />
+                  <span>Biblioteca ({BUILTIN_AUDIO_LIBRARY.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#FACC15] hover:bg-[#FFD000] text-[#0A0A0A] text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 stroke-[2.5]" />
+                  <span>Novo Anúncio</span>
+                </button>
+              </div>
             </div>
 
             {filteredAnnouncements.length === 0 ? (
@@ -453,9 +482,17 @@ export default function App() {
       <AnnouncementModal
         isOpen={announcementModalOpen}
         editingItem={editingAnnouncement}
+        presetLibraryItem={presetLibraryItem}
         availableVoices={availableVoices}
         onClose={() => setAnnouncementModalOpen(false)}
         onSave={saveAnnouncement}
+      />
+
+      <AudioLibraryModal
+        isOpen={libraryModalOpen}
+        onClose={() => setLibraryModalOpen(false)}
+        onTriggerWithDucking={(ann) => triggerAnnouncement(ann, 'manual')}
+        onScheduleLibraryItem={handleScheduleFromLibrary}
       />
 
       <SpotifySetupModal

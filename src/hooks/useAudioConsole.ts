@@ -356,9 +356,11 @@ export function useAudioConsole() {
         await audioEngine.playReceptionChime(cfg.chimeVolumePct);
       }
 
-      // 3. Play uploaded audio or speak pt-BR TTS
+      // 3. Play library MP3, uploaded audio, or speak pt-BR TTS
       setDuckingPhase('speaking');
-      if (announcement.sourceType === 'file' && announcement.audioFileId) {
+      if (announcement.sourceType === 'library' && announcement.libraryAudioUrl) {
+        await audioEngine.playAudioUrl(announcement.libraryAudioUrl);
+      } else if (announcement.sourceType === 'file' && announcement.audioFileId) {
         await audioEngine.playUploadedAudio(announcement.audioFileId);
       } else {
         await audioEngine.speakAnnouncement({

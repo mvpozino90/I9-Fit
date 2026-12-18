@@ -1,18 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { FileAudio, Megaphone, Upload, Volume2, X } from 'lucide-react';
+import { FileAudio, Library, Megaphone, Play, Square, Upload, Volume2, X } from 'lucide-react';
 import {
   Announcement,
   AudioSourceType,
+  LibraryAudioItem,
   ScheduleType,
   WeekdayIndex,
 } from '../types/audio';
-import { WEEKDAY_LABELS } from '../data/seeds';
+import { BUILTIN_AUDIO_LIBRARY, WEEKDAY_LABELS } from '../data/seeds';
 import { saveAudioFile } from '../utils/audioStorage';
 import { audioEngine } from '../services/audioEngine';
 
 interface AnnouncementModalProps {
   isOpen: boolean;
   editingItem: Announcement | null;
+  presetLibraryItem?: LibraryAudioItem | null;
   availableVoices: SpeechSynthesisVoice[];
   onClose: () => void;
   onSave: (payload: Omit<Announcement, 'id' | 'createdAt'> & { id?: string }) => void;
@@ -23,6 +25,7 @@ const INTERVAL_PRESETS = [15, 30, 45, 60, 90, 120];
 export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
   isOpen,
   editingItem,
+  presetLibraryItem,
   availableVoices,
   onClose,
   onSave,
@@ -33,19 +36,30 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
   const [intervalMinutes, setIntervalMinutes] = useState(45);
   const [fixedTime, setFixedTime] = useState('09:00');
   const [daysOfWeek, setDaysOfWeek] = useState<WeekdayIndex[]>([1, 2, 3, 4, 5, 6]);
-  const [sourceType, setSourceType] = useState<AudioSourceType>('tts');
+  const [sourceType, setSourceType] = useState<AudioSourceType>('library');
   const [ttsText, setTtsText] = useState('');
   const [ttsVoiceURI, setTtsVoiceURI] = useState('');
   const [ttsRate, setTtsRate] = useState(1.0);
   const [ttsPitch, setTtsPitch] = useState(1.0);
   const [audioFileId, setAudioFileId] = useState<string | undefined>(undefined);
-  const [audioFileName, setAudioFileName] = useState<string | undefined>(undefined);
+  const [libraryAudioUrl, setLibraryAudioUrl] = useState<string | undefined>(
+    BUILTIN_AUDIO_LIBRARY[0]?.url
+  );
+  const [audioFileName, setAudioFileName] = useState<string | undefined>(
+    BUILTIN_AUDIO_LIBRARY[0]?.title
+  );
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPreviewing, setIsPreviewing] = useState(false);
+  const [previewingUrl, setPreviewingUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      audioEngine.stopActiveAnnouncementAudio();
+      setPreviewingUrl(null);
+      setIsPreviewing(false);
+      return;
+    }
     setErrorMsg(null);
     setPendingFile(null);
 
@@ -62,7 +76,23 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
       setTtsRate(editingItem.ttsRate);
       setTtsPitch(editingItem.ttsPitch);
       setAudioFileId(editingItem.audioFileId);
+      setLibraryAudioUrl(editingItem.libraryAudioUrl || BUILTIN_AUDIO_LIBRARY[0]?.url);
       setAudioFileName(editingItem.audioFileName);
+    } else if (presetLibraryItem) {
+      setTitle(presetLibraryItem.title);
+      setEnabled(true);
+      setScheduleType('interval');
+      setIntervalMinutes(45);
+      setFixedTime('18:00');
+      setDaysOfWeek([1, 2, 3, 4, 5, 6]);
+      setSourceType('library');
+      setTtsText(presetLibraryItem.transcript);
+      setTtsVoiceURI('');
+      setTtsRate(1.0);
+      setTtsPitch(1.0);
+      setAudioFileId(undefined);
+      setLibraryAudioUrl(presetLibraryItem.url);
+      setAudioFileName(presetLibraryItem.title);
     } else {
       setTitle('');
       setEnabled(true);
@@ -70,15 +100,16 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
       setIntervalMinutes(30);
       setFixedTime('18:00');
       setDaysOfWeek([1, 2, 3, 4, 5, 6]);
-      setSourceType('tts');
+      setSourceType('library');
       setTtsText('');
       setTtsVoiceURI('');
       setTtsRate(1.0);
       setTtsPitch(1.0);
       setAudioFileId(undefined);
-      setAudioFileName(undefined);
+      setLibraryAudioUrl(BUILTIN_AUDIO_LIBRARY[0]?.url);
+      setAudioFileName(BUILTIN_AUDIO_LIBRARY[0]?.title);
     }
-  }, [isOpen, editingItem]);
+  }, [isOpen, editingItem, presetLibraryItem]);
 
   if (!isOpen) return null;
 
@@ -121,6 +152,23 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
     }
   };
 
+  const handlePreviewLibrary = async (item: LibraryAudioItem) => {
+    if (previewingUrl === item.url) {
+      audioEngine.stopActiveAnnouncementAudio();
+      setPreviewingUrl(null);
+      return;
+    }
+    setErrorMsg(null);
+    setPreviewingUrl(item.url);
+    try {
+      await audioEngine.playAudioUrl(item.url);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setPreviewingUrl((curr) => (curr === item.url ? null : curr));
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -138,6 +186,11 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
       return;
     }
 
+    if (sourceType === 'library' && !libraryAudioUrl) {
+      setErrorMsg('Selecione um áudio da biblioteca.');
+      return;
+    }
+
     if (scheduleType === 'fixed' && daysOfWeek.length === 0) {
       setErrorMsg('Selecione ao menos um dia da semana para o horário fixo.');
       return;
@@ -152,6 +205,13 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
       await saveAudioFile(finalFileId, pendingFile);
     }
 
+    const selectedLibItem = BUILTIN_AUDIO_LIBRARY.find((i) => i.url === libraryAudioUrl);
+    if (sourceType === 'library' && selectedLibItem) {
+      finalFileName = selectedLibItem.title;
+    }
+
+    audioEngine.stopActiveAnnouncementAudio();
+
     onSave({
       id: editingItem?.id,
       title: title.trim(),
@@ -161,11 +221,15 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
       fixedTime,
       daysOfWeek,
       sourceType,
-      ttsText: ttsText.trim(),
+      ttsText:
+        sourceType === 'library' && selectedLibItem
+          ? selectedLibItem.transcript
+          : ttsText.trim(),
       ttsVoiceURI,
       ttsRate,
       ttsPitch,
       audioFileId: finalFileId,
+      libraryAudioUrl: sourceType === 'library' ? libraryAudioUrl : undefined,
       audioFileName: finalFileName,
       lastTriggeredAt: editingItem?.lastTriggeredAt,
     });
@@ -215,7 +279,7 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ex: Fechamento da academia, Hidratação, Guardar pesos..."
+              placeholder="Ex: Guardar os pesos, Fechamento da academia..."
               className="w-full rounded-lg bg-[#0A0A0A] border border-white/15 px-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#FACC15]"
             />
           </div>
@@ -327,34 +391,97 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
           {/* Audio Source Type */}
           <div className="flex flex-col gap-3">
             <span className="text-sm font-semibold text-zinc-200">Fonte do Áudio</span>
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-[#0A0A0A] border border-white/10">
+            <div className="grid grid-cols-3 gap-2 p-1 rounded-lg bg-[#0A0A0A] border border-white/10">
+              <button
+                type="button"
+                onClick={() => setSourceType('library')}
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  sourceType === 'library'
+                    ? 'bg-[#FACC15] text-[#0A0A0A]'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Library className="w-4 h-4 shrink-0" />
+                <span className="truncate">Biblioteca ({BUILTIN_AUDIO_LIBRARY.length})</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setSourceType('tts')}
-                className={`flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                   sourceType === 'tts'
                     ? 'bg-[#FACC15] text-[#0A0A0A]'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                <Megaphone className="w-4 h-4" />
-                <span>Texto para Voz (pt-BR)</span>
+                <Megaphone className="w-4 h-4 shrink-0" />
+                <span className="truncate">Voz pt-BR</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSourceType('file')}
-                className={`flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                   sourceType === 'file'
                     ? 'bg-[#FACC15] text-[#0A0A0A]'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                <FileAudio className="w-4 h-4" />
-                <span>Arquivo MP3 / WAV</span>
+                <FileAudio className="w-4 h-4 shrink-0" />
+                <span className="truncate">Upload MP3</span>
               </button>
             </div>
 
-            {sourceType === 'tts' ? (
+            {sourceType === 'library' ? (
+              <div className="flex flex-col gap-2 rounded-xl bg-[#0A0A0A]/80 border border-white/10 p-3 max-h-[240px] overflow-y-auto">
+                {BUILTIN_AUDIO_LIBRARY.map((item) => {
+                  const selected = libraryAudioUrl === item.url;
+                  const playing = previewingUrl === item.url;
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => {
+                        setLibraryAudioUrl(item.url);
+                        setAudioFileName(item.title);
+                        if (!title.trim()) setTitle(item.title);
+                      }}
+                      className={`flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 cursor-pointer transition-colors ${
+                        selected
+                          ? 'bg-[#1C1808] border-[#FACC15]'
+                          : 'bg-[#141414] border-white/10 hover:border-white/25'
+                      }`}
+                    >
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-xs font-bold text-white truncate">
+                          {item.title}
+                        </span>
+                        <span className="text-[11px] text-zinc-400 truncate">
+                          {item.category} · {item.voiceLabel}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handlePreviewLibrary(item);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/5 hover:bg-white/10 text-xs font-semibold text-[#FACC15] shrink-0 cursor-pointer"
+                      >
+                        {playing ? (
+                          <>
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>Parar</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>Ouvir</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : sourceType === 'tts' ? (
               <div className="flex flex-col gap-4 rounded-xl bg-[#0A0A0A]/80 border border-white/10 p-4">
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="tts-text" className="text-xs font-medium text-zinc-300">

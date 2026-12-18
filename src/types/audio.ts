@@ -1,8 +1,17 @@
 export type ScheduleType = 'interval' | 'fixed';
 
-export type AudioSourceType = 'tts' | 'file';
+export type AudioSourceType = 'tts' | 'file' | 'library';
 
 export type WeekdayIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Dom, 1 = Seg ... 6 = Sab
+
+export interface LibraryAudioItem {
+  id: string;
+  title: string;
+  category: string;
+  voiceLabel: 'Voz Masculina' | 'Voz Feminina';
+  url: string;
+  transcript: string;
+}
 
 export interface Announcement {
   id: string;
@@ -26,7 +35,9 @@ export interface Announcement {
   ttsPitch: number;
   /** IndexedDB file ID when sourceType === 'file' */
   audioFileId?: string;
-  /** Original filename for display */
+  /** Built-in library MP3 URL when sourceType === 'library' */
+  libraryAudioUrl?: string;
+  /** Original filename or library title for display */
   audioFileName?: string;
   /** Timestamp (ms) of last automated or manual trigger */
   lastTriggeredAt?: number;

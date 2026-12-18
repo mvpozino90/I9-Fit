@@ -89,7 +89,9 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
                 <span>
                   {announcement.sourceType === 'tts'
                     ? 'Locução pt-BR'
-                    : announcement.audioFileName || 'Áudio MP3/WAV'}
+                    : announcement.sourceType === 'library'
+                      ? `Biblioteca: ${announcement.audioFileName || 'Estúdio'}`
+                      : announcement.audioFileName || 'Áudio MP3/WAV'}
                 </span>
               </span>
             </div>
@@ -123,8 +125,8 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
 
         {/* Message / File Content */}
         <p className="text-sm text-zinc-300 leading-relaxed line-clamp-3">
-          {announcement.sourceType === 'tts'
-            ? announcement.ttsText
+          {announcement.sourceType === 'tts' || announcement.sourceType === 'library'
+            ? announcement.ttsText || announcement.audioFileName
             : `Arquivo carregado: ${announcement.audioFileName || 'Áudio personalizado'}`}
         </p>
       </div>

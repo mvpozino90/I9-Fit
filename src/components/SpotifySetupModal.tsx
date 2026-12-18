@@ -107,11 +107,13 @@ export const SpotifySetupModal: React.FC<SpotifySetupModalProps> = ({
                 e clique em <strong>Create app</strong>.
               </li>
               <li>
-                Em <strong>APIs used</strong>, marque <strong>Web Playback SDK</strong> e{' '}
-                <strong>Web API</strong>.
+                Preencha o nome do app (ex: <em>i9FIT Bangu</em>) e a descrição. Em{' '}
+                <strong>APIs used</strong> (se aparecer), selecione <strong>Web Playback SDK</strong> e{' '}
+                <strong>Web API</strong> — caso seu painel não exiba essas caixas, não é necessário marcar nada, pois o SDK já funciona automaticamente pelas permissões de login.
               </li>
               <li>
-                Em <strong>Redirect URIs</strong>, adicione exatamente o endereço abaixo e salve:
+                Em <strong>Redirect URIs</strong>, adicione exatamente o endereço abaixo e salve (ou acesse{' '}
+                <strong>Settings</strong> após criar o app):
               </li>
             </ol>
 

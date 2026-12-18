@@ -1,4 +1,61 @@
-import { Announcement, AudioSettings, PlayerTrack } from '../types/audio';
+import { Announcement, AudioSettings, LibraryAudioItem, PlayerTrack } from '../types/audio';
+
+export const BUILTIN_AUDIO_LIBRARY: LibraryAudioItem[] = [
+  {
+    id: 'lib-guardar-pesos-m',
+    title: 'Guardar os pesos (Masculino)',
+    category: 'Pesos & Halteres',
+    voiceLabel: 'Voz Masculina',
+    url: '/assets/aistudio/guardar_pesos_masculino_6a784239.mp3',
+    transcript:
+      'Atenção, alunos i9FIT Bangu! Ao finalizar sua série, lembre-se de guardar os halteres e anilhas no lugar correto.',
+  },
+  {
+    id: 'lib-guardar-pesos-f',
+    title: 'Guardar os pesos (Feminino)',
+    category: 'Pesos & Halteres',
+    voiceLabel: 'Voz Feminina',
+    url: '/assets/aistudio/guardar_peso_feminino_f734a0c6.mp3',
+    transcript:
+      'Atenção, alunos i9FIT Bangu! Ao finalizar sua série, lembre-se de guardar os halteres e anilhas no lugar correto.',
+  },
+  {
+    id: 'lib-desmontar-maquina-m',
+    title: 'Desmontar as máquinas (Masculino)',
+    category: 'Aparelhos com Anilhas',
+    voiceLabel: 'Voz Masculina',
+    url: '/assets/aistudio/desmontar_maquina_masculino_82aebe87.mp3',
+    transcript:
+      'Ao terminar seu exercício em aparelhos com anilhas, lembre-se de retirar os pesos e deixar a máquina pronta para o próximo aluno. Obrigado pela colaboração!',
+  },
+  {
+    id: 'lib-desmontar-maquina-f',
+    title: 'Desmontar as máquinas (Feminino)',
+    category: 'Aparelhos com Anilhas',
+    voiceLabel: 'Voz Feminina',
+    url: '/assets/aistudio/desmontar_maquina_feminino_bd2def64.mp3',
+    transcript:
+      'Ao terminar seu exercício em aparelhos com anilhas, lembre-se de retirar os pesos e deixar a máquina pronta para o próximo aluno. Obrigado pela colaboração!',
+  },
+  {
+    id: 'lib-guardar-acessorios-m',
+    title: 'Organizar acessórios (Masculino)',
+    category: 'Acessórios & Suportes',
+    voiceLabel: 'Voz Masculina',
+    url: '/assets/aistudio/guardar_acessorios_masculino_f70f1ad4.mp3',
+    transcript:
+      'Pessoal, após utilizar barras, colchonetes, elásticos, puxadores ou cordas, devolva os acessórios aos seus respectivos suportes. Contamos com você!',
+  },
+  {
+    id: 'lib-guardar-acessorios-f',
+    title: 'Organizar acessórios (Feminino)',
+    category: 'Acessórios & Suportes',
+    voiceLabel: 'Voz Feminina',
+    url: '/assets/aistudio/guardar_acessorios_feminino_139fc370.mp3',
+    transcript:
+      'Pessoal, após utilizar barras, colchonetes, elásticos, puxadores ou cordas, devolva os acessórios aos seus respectivos suportes. Contamos com você!',
+  },
+];
 
 export const STORAGE_KEYS = {
   ANNOUNCEMENTS: 'i9fit_bangu_announcements_v1',

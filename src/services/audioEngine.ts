@@ -278,6 +278,42 @@ class AudioEngine {
   }
 
   /**
+   * Plays an audio file from a static URL (e.g. built-in library MP3).
+   */
+  public playAudioUrl(url: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (this.activeAudioEl) {
+        this.activeAudioEl.pause();
+        this.activeAudioEl = null;
+      }
+
+      const audio = new Audio(url);
+      this.activeAudioEl = audio;
+
+      const cleanup = () => {
+        if (this.activeAudioEl === audio) {
+          this.activeAudioEl = null;
+        }
+      };
+
+      audio.onended = () => {
+        cleanup();
+        resolve();
+      };
+
+      audio.onerror = () => {
+        cleanup();
+        reject(new Error('Falha ao reproduzir áudio da biblioteca.'));
+      };
+
+      audio.play().catch((err) => {
+        cleanup();
+        reject(err);
+      });
+    });
+  }
+
+  /**
    * Plays a stored MP3/WAV file from IndexedDB.
    */
   public async playUploadedAudio(fileId: string): Promise<void> {
