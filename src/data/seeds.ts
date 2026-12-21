@@ -66,6 +66,7 @@ export const STORAGE_KEYS = {
 
 export const DEFAULT_SETTINGS: AudioSettings = {
   duckingVolumePct: 15,
+  pauseMusicDuringAnnouncement: false,
   duckFadeMs: 450,
   chimeEnabled: true,
   chimeVolumePct: 65,

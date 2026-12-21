@@ -126,7 +126,11 @@ export default function App() {
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#121212]/90 hover:bg-[#1C1C1F] border border-white/10 text-xs font-semibold text-zinc-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Sliders className="w-4 h-4 text-[#FACC15]" />
-              <span>Audio Ducking ({settings.duckingVolumePct}%)</span>
+              <span>
+                {settings.pauseMusicDuringAnnouncement || settings.duckingVolumePct === 0
+                  ? 'Audio Ducking (Pausar)'
+                  : `Audio Ducking (${settings.duckingVolumePct}%)`}
+              </span>
             </button>
 
             <button

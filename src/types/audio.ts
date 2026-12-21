@@ -48,6 +48,8 @@ export interface Announcement {
 export interface AudioSettings {
   /** Target music volume percentage during ducking (e.g. 15 = 15% of current master volume) */
   duckingVolumePct: number;
+  /** Pause music completely during announcements and resume afterwards */
+  pauseMusicDuringAnnouncement?: boolean;
   /** Smooth fade duration in ms */
   duckFadeMs: number;
   /** Play reception chime before announcements */

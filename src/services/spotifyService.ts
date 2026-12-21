@@ -240,6 +240,7 @@ export function loadSpotifyWebPlaybackSdk(): Promise<void> {
 }
 
 export async function transferPlaybackToDevice(accessToken: string, deviceId: string): Promise<void> {
+  if (!accessToken || !deviceId) return;
   await fetch('https://api.spotify.com/v1/me/player', {
     method: 'PUT',
     headers: {
@@ -253,8 +254,147 @@ export async function transferPlaybackToDevice(accessToken: string, deviceId: st
   });
 }
 
+export interface SpotifyWebApiPlaybackState {
+  is_playing: boolean;
+  progress_ms: number | null;
+  device?: {
+    id: string | null;
+    name: string;
+    volume_percent: number | null;
+    is_active: boolean;
+  };
+  item?: {
+    id: string;
+    name: string;
+    duration_ms: number;
+    artists: { name: string }[];
+    album: {
+      name: string;
+      images: { url: string }[];
+    };
+  } | null;
+}
+
+export async function fetchActivePlaybackState(
+  accessToken: string
+): Promise<SpotifyWebApiPlaybackState | null> {
+  if (!accessToken) return null;
+  const response = await fetch('https://api.spotify.com/v1/me/player', {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (response.status === 204 || !response.ok) return null;
+  return (await response.json()) as SpotifyWebApiPlaybackState;
+}
+
+export async function pauseSpotifyWebApi(
+  accessToken: string,
+  deviceId?: string | null
+): Promise<boolean> {
+  if (!accessToken) return false;
+  const query = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : '';
+  const response = await fetch(`https://api.spotify.com/v1/me/player/pause${query}`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  // If device-specific pause failed (e.g. another device is active), retry without device_id
+  if (!response.ok && deviceId && response.status !== 401 && response.status !== 403) {
+    const fallbackRes = await fetch('https://api.spotify.com/v1/me/player/pause', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    return fallbackRes.ok || fallbackRes.status === 204;
+  }
+  return response.ok || response.status === 204;
+}
+
+export async function resumeSpotifyWebApi(
+  accessToken: string,
+  deviceId?: string | null
+): Promise<boolean> {
+  if (!accessToken) return false;
+  const query = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : '';
+  const response = await fetch(`https://api.spotify.com/v1/me/player/play${query}`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok && deviceId && response.status !== 401 && response.status !== 403) {
+    const fallbackRes = await fetch('https://api.spotify.com/v1/me/player/play', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    return fallbackRes.ok || fallbackRes.status === 204;
+  }
+  return response.ok || response.status === 204;
+}
+
+export async function setSpotifyWebApiVolume(
+  accessToken: string,
+  volumePct: number,
+  deviceId?: string | null
+): Promise<boolean> {
+  if (!accessToken) return false;
+  const clamped = Math.max(0, Math.min(100, Math.round(volumePct)));
+  const params = new URLSearchParams({ volume_percent: String(clamped) });
+  if (deviceId) params.set('device_id', deviceId);
+  const response = await fetch(
+    `https://api.spotify.com/v1/me/player/volume?${params.toString()}`,
+    {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  if (!response.ok && deviceId && response.status !== 401 && response.status !== 403) {
+    const fallbackRes = await fetch(
+      `https://api.spotify.com/v1/me/player/volume?volume_percent=${clamped}`,
+      {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }
+    );
+    return fallbackRes.ok || fallbackRes.status === 204;
+  }
+  return response.ok || response.status === 204;
+}
+
+export async function nextTrackWebApi(accessToken: string): Promise<boolean> {
+  if (!accessToken) return false;
+  const response = await fetch('https://api.spotify.com/v1/me/player/next', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  return response.ok || response.status === 204;
+}
+
+export async function previousTrackWebApi(accessToken: string): Promise<boolean> {
+  if (!accessToken) return false;
+  const response = await fetch('https://api.spotify.com/v1/me/player/previous', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  return response.ok || response.status === 204;
+}
+
+export async function seekTrackWebApi(
+  accessToken: string,
+  positionMs: number
+): Promise<boolean> {
+  if (!accessToken) return false;
+  const clamped = Math.max(0, Math.round(positionMs));
+  const response = await fetch(
+    `https://api.spotify.com/v1/me/player/seek?position_ms=${clamped}`,
+    {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  return response.ok || response.status === 204;
+}
+
 /**
  * Smoothly interpolates Spotify Web Playback SDK volume from `from` to `to` (0..1).
+ * Uses setTimeout instead of requestAnimationFrame so fades ALWAYS finish even
+ * when the reception browser tab is minimized or in the background.
  */
 export function rampSpotifyVolume(
   player: SpotifyPlayerInstance | null,
@@ -266,32 +406,30 @@ export function rampSpotifyVolume(
   const startVal = Math.max(0, Math.min(1, fromLinear));
   const endVal = Math.max(0, Math.min(1, toLinear));
 
-  if (durationMs <= 30 || Math.abs(startVal - endVal) < 0.005) {
+  if (durationMs <= 40 || Math.abs(startVal - endVal) < 0.005) {
     return player.setVolume(endVal).catch(() => undefined);
   }
 
   return new Promise((resolve) => {
-    const startTime = performance.now();
-    const stepMs = 35;
-    let lastUpdate = 0;
+    const startTime = Date.now();
+    const stepMs = 45;
 
-    const tick = (now: number) => {
-      const elapsed = now - startTime;
+    const tick = () => {
+      const elapsed = Date.now() - startTime;
       const progress = Math.min(1, elapsed / durationMs);
+      const current = startVal + (endVal - startVal) * progress;
 
-      if (now - lastUpdate >= stepMs || progress >= 1) {
-        lastUpdate = now;
-        const current = startVal + (endVal - startVal) * progress;
-        void player.setVolume(current).catch(() => undefined);
-      }
+      void player.setVolume(current).catch(() => undefined);
 
       if (progress < 1) {
-        window.requestAnimationFrame(tick);
+        window.setTimeout(tick, stepMs);
       } else {
+        // Guarantee the final target volume is applied
+        void player.setVolume(endVal).catch(() => undefined);
         resolve();
       }
     };
 
-    window.requestAnimationFrame(tick);
+    tick();
   });
 }

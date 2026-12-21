@@ -54,7 +54,9 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                 Volume da música durante o anúncio
               </span>
               <span className="text-sm font-mono tabular-nums font-bold text-[#FACC15]">
-                {settings.duckingVolumePct}%
+                {settings.pauseMusicDuringAnnouncement || settings.duckingVolumePct === 0
+                  ? 'Pausar (0%)'
+                  : `${settings.duckingVolumePct}%`}
               </span>
             </div>
             <input
@@ -62,6 +64,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
               min={0}
               max={45}
               step={5}
+              disabled={Boolean(settings.pauseMusicDuringAnnouncement)}
               value={settings.duckingVolumePct}
               onChange={(e) =>
                 onUpdateSettings((prev) => ({
@@ -69,11 +72,47 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                   duckingVolumePct: Number(e.target.value),
                 }))
               }
-              className="i9-slider w-full"
+              className="i9-slider w-full disabled:opacity-40"
             />
             <p className="text-xs text-zinc-400">
-              Percentual relativo ao volume atual (recomendado: 15% para manter uma trilha discreta ao fundo).
+              Percentual relativo ao volume atual (recomendado: 15% para manter uma trilha discreta ao fundo). Em 0%, o sistema pausa o Spotify automaticamente.
             </p>
+          </div>
+
+          {/* Explicit Pause Spotify During Announcement Switch */}
+          <div className="rounded-xl bg-[#0A0A0A] border border-white/10 p-4 flex items-center justify-between gap-4">
+            <div className="flex flex-col">
+              <span className="text-sm font-semibold text-white">
+                Pausar música durante o anúncio
+              </span>
+              <span className="text-xs text-zinc-400">
+                Pausa o Spotify (ou Modo Demo) antes do aviso e retoma automaticamente ao finalizar
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(settings.pauseMusicDuringAnnouncement)}
+              onClick={() =>
+                onUpdateSettings((prev) => ({
+                  ...prev,
+                  pauseMusicDuringAnnouncement: !prev.pauseMusicDuringAnnouncement,
+                }))
+              }
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                settings.pauseMusicDuringAnnouncement
+                  ? 'bg-[#FACC15] border-[#FACC15]'
+                  : 'bg-[#1F1F23] border-white/15'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full transition-transform ${
+                  settings.pauseMusicDuringAnnouncement
+                    ? 'translate-x-6 bg-[#0A0A0A]'
+                    : 'translate-x-1 bg-zinc-400'
+                }`}
+              />
+            </button>
           </div>
 
           {/* Fade Duration */}

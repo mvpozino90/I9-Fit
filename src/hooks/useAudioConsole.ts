@@ -16,11 +16,18 @@ import {
 import { useLocalStorage } from './useLocalStorage';
 import { audioEngine } from '../services/audioEngine';
 import {
+  fetchActivePlaybackState,
   getDefaultRedirectUri,
   handleSpotifyRedirectCallback,
   loadSpotifyWebPlaybackSdk,
+  nextTrackWebApi,
+  pauseSpotifyWebApi,
+  previousTrackWebApi,
   rampSpotifyVolume,
   refreshSpotifyAccessToken,
+  resumeSpotifyWebApi,
+  seekTrackWebApi,
+  setSpotifyWebApiVolume,
   SpotifyPlaybackState,
   SpotifyPlayerInstance,
   startSpotifyPkceAuth,
@@ -91,6 +98,45 @@ export function useAudioConsole() {
   announcementsRef.current = announcements;
   const spotifyConfigRef = useRef(spotifyConfig);
   spotifyConfigRef.current = spotifyConfig;
+  const spotifyDeviceIdRef = useRef<string | null>(spotifyDeviceId);
+  spotifyDeviceIdRef.current = spotifyDeviceId;
+  const demoPlayingRef = useRef<boolean>(demoPlaying);
+  demoPlayingRef.current = demoPlaying;
+  const refreshPromiseRef = useRef<Promise<string> | null>(null);
+  const pausedForAnnouncementRef = useRef<{
+    spotify: boolean;
+    demo: boolean;
+    usedWebApi: boolean;
+    apiDeviceId: string | null;
+  }>({
+    spotify: false,
+    demo: false,
+    usedWebApi: false,
+    apiDeviceId: null,
+  });
+
+  const getValidAccessToken = useCallback(async (): Promise<string> => {
+    const cfg = spotifyConfigRef.current;
+    if (!cfg.accessToken) return '';
+    if (cfg.expiresAt > Date.now() + 10_000) {
+      return cfg.accessToken;
+    }
+    if (refreshPromiseRef.current) {
+      return refreshPromiseRef.current;
+    }
+    const promise = (async () => {
+      const refreshed = await refreshSpotifyAccessToken(cfg);
+      spotifyConfigRef.current = refreshed;
+      setSpotifyConfig(refreshed);
+      return refreshed.accessToken;
+    })();
+    refreshPromiseRef.current = promise;
+    try {
+      return await promise;
+    } finally {
+      refreshPromiseRef.current = null;
+    }
+  }, [setSpotifyConfig]);
 
   // Load pt-BR speech synthesis voices
   useEffect(() => {
@@ -131,15 +177,20 @@ export function useAudioConsole() {
     };
   }, [setSpotifyConfig, setSettings]);
 
-  // Initialize Spotify Web Playback SDK when connected and not in demo mode
+  const hasSpotifySession = Boolean(spotifyConfig.accessToken);
+
+  // Initialize Spotify Web Playback SDK when connected and not in demo mode.
+  // Depends on `hasSpotifySession` (boolean) instead of `accessToken` string so
+  // refreshing the token every hour NEVER destroys and recreates the player.
   useEffect(() => {
-    if (settings.demoMode || !spotifyConfig.accessToken) {
+    if (settings.demoMode || !hasSpotifySession) {
       if (spotifyPlayerRef.current) {
         spotifyPlayerRef.current.disconnect();
         spotifyPlayerRef.current = null;
       }
+      spotifyDeviceIdRef.current = null;
       setSpotifyDeviceId(null);
-      setSpotifyStatus(spotifyConfig.accessToken ? 'disconnected' : 'disconnected');
+      setSpotifyStatus('disconnected');
       return;
     }
 
@@ -156,32 +207,38 @@ export function useAudioConsole() {
           name: 'i9FIT Bangu Recepção',
           volume: settingsRef.current.masterVolumePct / 100,
           getOAuthToken: async (cb) => {
-            const cfg = spotifyConfigRef.current;
-            if (cfg.expiresAt > Date.now()) {
-              cb(cfg.accessToken);
-              return;
-            }
             try {
-              const refreshed = await refreshSpotifyAccessToken(cfg);
-              setSpotifyConfig(refreshed);
-              cb(refreshed.accessToken);
+              const token = await getValidAccessToken();
+              if (token) cb(token);
             } catch (err) {
-              setSpotifyError((err as Error).message);
-              setSpotifyStatus('error');
+              if (!cancelled) {
+                setSpotifyError((err as Error).message);
+                setSpotifyStatus('error');
+              }
             }
           },
         });
 
-        player.addListener('ready', (data) => {
+        player.addListener('ready', async (data) => {
           if (cancelled) return;
           const { device_id } = data as { device_id: string };
+          spotifyDeviceIdRef.current = device_id;
           setSpotifyDeviceId(device_id);
           setSpotifyStatus('ready');
-          void transferPlaybackToDevice(spotifyConfigRef.current.accessToken, device_id);
+          try {
+            const token = await getValidAccessToken();
+            if (token) {
+              await transferPlaybackToDevice(token, device_id);
+            }
+          } catch {
+            // Device transfer is best-effort
+          }
         });
 
         player.addListener('not_ready', () => {
           if (cancelled) return;
+          spotifyDeviceIdRef.current = null;
+          setSpotifyDeviceId(null);
           setSpotifyStatus('disconnected');
         });
 
@@ -203,6 +260,12 @@ export function useAudioConsole() {
           if (cancelled) return;
           setSpotifyError('O Web Playback SDK exige uma conta Spotify Premium.');
           setSpotifyStatus('error');
+        });
+
+        player.addListener('playback_error', (data) => {
+          if (cancelled) return;
+          const { message } = data as { message: string };
+          setSpotifyError(`Erro de reprodução Spotify: ${message}`);
         });
 
         player.addListener('player_state_changed', (state) => {
@@ -233,7 +296,7 @@ export function useAudioConsole() {
         spotifyPlayerRef.current = null;
       }
     };
-  }, [settings.demoMode, spotifyConfig.accessToken, setSpotifyConfig]);
+  }, [settings.demoMode, hasSpotifySession, getValidAccessToken]);
 
   // Sync effective volume when masterVolume changes while idle
   useEffect(() => {
@@ -324,9 +387,16 @@ export function useAudioConsole() {
     const { announcement, mode } = nextItem;
     const cfg = settingsRef.current;
     const originalMaster = cfg.masterVolumePct;
-    const duckedPct = Math.round((originalMaster * cfg.duckingVolumePct) / 100);
+    const shouldPauseMusic = Boolean(
+      cfg.pauseMusicDuringAnnouncement || cfg.duckingVolumePct === 0
+    );
+    const duckedPct = shouldPauseMusic
+      ? 0
+      : Math.round((originalMaster * cfg.duckingVolumePct) / 100);
     const originalLinear = originalMaster / 100;
-    const duckedLinear = Math.max(0.01, (originalMaster * cfg.duckingVolumePct) / 10000);
+    const duckedLinear = shouldPauseMusic
+      ? 0
+      : Math.max(0.01, (originalMaster * cfg.duckingVolumePct) / 10000);
 
     setActiveAnnouncement(announcement);
     setDuckingPhase('ducking_down');
@@ -340,15 +410,82 @@ export function useAudioConsole() {
       )
     );
 
+    pausedForAnnouncementRef.current = {
+      spotify: false,
+      demo: false,
+      usedWebApi: false,
+      apiDeviceId: null,
+    };
+    let usedSpotifyWebApiVolume = false;
+    let spotifyApiOriginalVolumePct = originalMaster;
+    let spotifyApiDeviceId: string | null = null;
+
     try {
-      // 1. Smoothly fade music down
+      // 1. Smoothly fade music down (and pause cleanly if configured)
       audioEngine.rampDemoVolume(duckedLinear, cfg.duckFadeMs);
-      await rampSpotifyVolume(
-        spotifyPlayerRef.current,
-        originalLinear,
-        duckedLinear,
-        cfg.duckFadeMs
-      );
+
+      if (cfg.demoMode) {
+        if (shouldPauseMusic && demoPlayingRef.current) {
+          pausedForAnnouncementRef.current.demo = true;
+          setDemoPlaying(false);
+          audioEngine.stopDemoMusic();
+        }
+      } else {
+        const player = spotifyPlayerRef.current;
+        const token = await getValidAccessToken().catch(() => '');
+        const sdkState = player ? await player.getCurrentState().catch(() => null) : null;
+
+        if (sdkState) {
+          // Active playback is inside this browser's Web Playback SDK
+          await rampSpotifyVolume(player, originalLinear, duckedLinear, cfg.duckFadeMs);
+
+          if (shouldPauseMusic && !sdkState.paused) {
+            pausedForAnnouncementRef.current.spotify = true;
+            try {
+              await player!.pause();
+            } catch {
+              // Fallback to Web API if SDK pause fails
+              if (token) {
+                await pauseSpotifyWebApi(token, spotifyDeviceIdRef.current);
+                pausedForAnnouncementRef.current.usedWebApi = true;
+                pausedForAnnouncementRef.current.apiDeviceId = spotifyDeviceIdRef.current;
+              }
+            }
+          }
+        } else if (token) {
+          // Fallback: Spotify might be playing on Spotify Desktop / another Connect device
+          const apiState = await fetchActivePlaybackState(token).catch(() => null);
+          if (apiState?.is_playing) {
+            spotifyApiDeviceId = apiState.device?.id ?? null;
+            if (typeof apiState.device?.volume_percent === 'number') {
+              spotifyApiOriginalVolumePct = apiState.device.volume_percent;
+            }
+            if (shouldPauseMusic) {
+              const paused = await pauseSpotifyWebApi(token, spotifyApiDeviceId);
+              if (paused) {
+                pausedForAnnouncementRef.current.spotify = true;
+                pausedForAnnouncementRef.current.usedWebApi = true;
+                pausedForAnnouncementRef.current.apiDeviceId = spotifyApiDeviceId;
+              }
+            } else {
+              const targetApiVol = Math.round(
+                (spotifyApiOriginalVolumePct * cfg.duckingVolumePct) / 100
+              );
+              usedSpotifyWebApiVolume = await setSpotifyWebApiVolume(
+                token,
+                targetApiVol,
+                spotifyApiDeviceId
+              );
+            }
+          }
+        } else if (player) {
+          // No token available, still attempt local SDK ramp + pause
+          await rampSpotifyVolume(player, originalLinear, duckedLinear, cfg.duckFadeMs);
+          if (shouldPauseMusic) {
+            await player.pause().catch(() => undefined);
+          }
+        }
+      }
 
       // 2. Optional reception chime
       if (cfg.chimeEnabled) {
@@ -390,19 +527,63 @@ export function useAudioConsole() {
         detail: (err as Error).message,
       });
     } finally {
-      // 4. Smoothly restore music back to master level
+      // 4. Smoothly restore music back to master level (and resume if we paused it)
       setDuckingPhase('restoring');
       const restoreTarget = settingsRef.current.masterVolumePct;
       const restoreLinear = restoreTarget / 100;
       setEffectiveVolumePct(restoreTarget);
-      audioEngine.rampDemoVolume(restoreLinear, cfg.duckFadeMs + 150);
-      await rampSpotifyVolume(
-        spotifyPlayerRef.current,
-        duckedLinear,
-        restoreLinear,
-        cfg.duckFadeMs + 150
-      );
 
+      if (pausedForAnnouncementRef.current.demo && settingsRef.current.demoMode) {
+        setDemoPlaying(true);
+      }
+      audioEngine.rampDemoVolume(restoreLinear, cfg.duckFadeMs + 150);
+
+      if (!settingsRef.current.demoMode) {
+        const player = spotifyPlayerRef.current;
+        if (pausedForAnnouncementRef.current.spotify) {
+          if (pausedForAnnouncementRef.current.usedWebApi) {
+            const token = await getValidAccessToken().catch(() => '');
+            if (token) {
+              await resumeSpotifyWebApi(
+                token,
+                pausedForAnnouncementRef.current.apiDeviceId
+              ).catch(() => undefined);
+            }
+          } else if (player) {
+            await player.resume().catch(async () => {
+              const token = await getValidAccessToken().catch(() => '');
+              if (token) {
+                await resumeSpotifyWebApi(token, spotifyDeviceIdRef.current).catch(() => undefined);
+              }
+            });
+          }
+        }
+
+        if (usedSpotifyWebApiVolume) {
+          const token = await getValidAccessToken().catch(() => '');
+          if (token) {
+            await setSpotifyWebApiVolume(
+              token,
+              spotifyApiOriginalVolumePct,
+              spotifyApiDeviceId
+            ).catch(() => undefined);
+          }
+        } else {
+          await rampSpotifyVolume(
+            player,
+            duckedLinear,
+            restoreLinear,
+            cfg.duckFadeMs + 150
+          );
+        }
+      }
+
+      pausedForAnnouncementRef.current = {
+        spotify: false,
+        demo: false,
+        usedWebApi: false,
+        apiDeviceId: null,
+      };
       setDuckingPhase('idle');
       setActiveAnnouncement(null);
       processingRef.current = false;
@@ -411,7 +592,7 @@ export function useAudioConsole() {
         void processQueue();
       }
     }
-  }, [appendLog, setAnnouncements]);
+  }, [appendLog, setAnnouncements, getValidAccessToken]);
 
   const triggerAnnouncement = useCallback(
     (announcement: Announcement, mode: 'auto' | 'manual' = 'manual') => {
@@ -492,11 +673,59 @@ export function useAudioConsole() {
       setDemoPlaying((p) => !p);
       return;
     }
-    if (spotifyPlayerRef.current) {
-      await spotifyPlayerRef.current.activateElement();
-      await spotifyPlayerRef.current.togglePlay();
+
+    const player = spotifyPlayerRef.current;
+    const token = await getValidAccessToken().catch(() => '');
+
+    try {
+      if (player) {
+        await player.activateElement().catch(() => undefined);
+        const liveState = await player.getCurrentState().catch(() => null);
+        if (liveState) {
+          if (!liveState.paused) {
+            await player.pause();
+            setSpotifyState((prev) => (prev ? { ...prev, paused: true } : prev));
+          } else {
+            await player.resume();
+            setSpotifyState((prev) => (prev ? { ...prev, paused: false } : prev));
+          }
+          setSpotifyError(null);
+          return;
+        }
+      }
+
+      // Fallback via Spotify Web API when SDK is not the active device
+      if (token) {
+        const apiState = await fetchActivePlaybackState(token).catch(() => null);
+        if (apiState?.is_playing) {
+          const ok = await pauseSpotifyWebApi(token, apiState.device?.id ?? null);
+          if (ok) {
+            setSpotifyState((prev) => (prev ? { ...prev, paused: true } : prev));
+            setSpotifyError(null);
+            return;
+          }
+        } else {
+          const ok = await resumeSpotifyWebApi(token, spotifyDeviceIdRef.current);
+          if (ok) {
+            setSpotifyState((prev) => (prev ? { ...prev, paused: false } : prev));
+            setSpotifyError(null);
+            return;
+          }
+        }
+      }
+
+      setSpotifyError('Nenhum dispositivo Spotify ativo encontrado. Dê Play uma vez no Spotify.');
+    } catch {
+      if (token) {
+        const apiState = await fetchActivePlaybackState(token).catch(() => null);
+        if (apiState?.is_playing) {
+          await pauseSpotifyWebApi(token, apiState.device?.id ?? null);
+        } else {
+          await resumeSpotifyWebApi(token, spotifyDeviceIdRef.current);
+        }
+      }
     }
-  }, [settings.demoMode]);
+  }, [settings.demoMode, getValidAccessToken]);
 
   const nextTrack = useCallback(async () => {
     if (settings.demoMode) {
@@ -504,10 +733,17 @@ export function useAudioConsole() {
       setDemoPositionMs(0);
       return;
     }
-    if (spotifyPlayerRef.current) {
-      await spotifyPlayerRef.current.nextTrack();
+    const player = spotifyPlayerRef.current;
+    const liveState = player ? await player.getCurrentState().catch(() => null) : null;
+    if (player && liveState) {
+      await player.nextTrack().catch(() => undefined);
+      return;
     }
-  }, [settings.demoMode]);
+    const token = await getValidAccessToken().catch(() => '');
+    if (token) {
+      await nextTrackWebApi(token);
+    }
+  }, [settings.demoMode, getValidAccessToken]);
 
   const prevTrack = useCallback(async () => {
     if (settings.demoMode) {
@@ -515,10 +751,17 @@ export function useAudioConsole() {
       setDemoPositionMs(0);
       return;
     }
-    if (spotifyPlayerRef.current) {
-      await spotifyPlayerRef.current.previousTrack();
+    const player = spotifyPlayerRef.current;
+    const liveState = player ? await player.getCurrentState().catch(() => null) : null;
+    if (player && liveState) {
+      await player.previousTrack().catch(() => undefined);
+      return;
     }
-  }, [settings.demoMode]);
+    const token = await getValidAccessToken().catch(() => '');
+    if (token) {
+      await previousTrackWebApi(token);
+    }
+  }, [settings.demoMode, getValidAccessToken]);
 
   const seekTrack = useCallback(
     async (positionMs: number) => {
@@ -526,11 +769,18 @@ export function useAudioConsole() {
         setDemoPositionMs(positionMs);
         return;
       }
-      if (spotifyPlayerRef.current) {
-        await spotifyPlayerRef.current.seek(positionMs);
+      const player = spotifyPlayerRef.current;
+      const liveState = player ? await player.getCurrentState().catch(() => null) : null;
+      if (player && liveState) {
+        await player.seek(positionMs).catch(() => undefined);
+        return;
+      }
+      const token = await getValidAccessToken().catch(() => '');
+      if (token) {
+        await seekTrackWebApi(token, positionMs);
       }
     },
-    [settings.demoMode]
+    [settings.demoMode, getValidAccessToken]
   );
 
   // Announcement CRUD
