@@ -18,6 +18,7 @@ interface AnnouncementCardProps {
   nowMs: number;
   globalPaused: boolean;
   isPlayingNow: boolean;
+  standbyPosition?: number;
   onToggleEnabled: (id: string) => void;
   onTestNow: (announcement: Announcement) => void;
   onStopNow: () => void;
@@ -30,6 +31,7 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
   nowMs,
   globalPaused,
   isPlayingNow,
+  standbyPosition,
   onToggleEnabled,
   onTestNow,
   onStopNow,
@@ -58,9 +60,11 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
       className={`rounded-xl backdrop-blur-md border p-5 flex flex-col justify-between gap-4 transition-colors ${
         isPlayingNow
           ? 'bg-[#18160B]/95 border-[#FACC15]'
-          : announcement.enabled
-            ? 'bg-[#121212]/85 border-white/10 hover:border-white/20'
-            : 'bg-[#121212]/55 border-white/5 opacity-75'
+          : standbyPosition
+            ? 'bg-[#18160B]/60 border-[#FACC15]/50'
+            : announcement.enabled
+              ? 'bg-[#121212]/85 border-white/10 hover:border-white/20'
+              : 'bg-[#121212]/55 border-white/5 opacity-75'
       }`}
     >
       <div className="flex flex-col gap-3">
@@ -138,6 +142,10 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
             <span className="text-[#FACC15] font-semibold">
               Transmitindo anúncio agora
             </span>
+          ) : standbyPosition ? (
+            <span className="text-amber-300 font-semibold">
+              Em standby · tocará em seguida (#{standbyPosition})
+            </span>
           ) : !announcement.enabled ? (
             <span className="text-zinc-500">Agendamento desativado</span>
           ) : globalPaused ? (
@@ -198,6 +206,15 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
                   <span>Parar</span>
+                </button>
+              ) : standbyPosition ? (
+                <button
+                  type="button"
+                  disabled
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-semibold whitespace-nowrap cursor-not-allowed"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Em standby (#{standbyPosition})</span>
                 </button>
               ) : (
                 <button

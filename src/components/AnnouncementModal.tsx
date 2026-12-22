@@ -55,7 +55,7 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
-      audioEngine.stopActiveAnnouncementAudio();
+      audioEngine.stopPreviewAudio();
       setPreviewingUrl(null);
       setIsPreviewing(false);
       return;
@@ -138,6 +138,7 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
     }
     setErrorMsg(null);
     setIsPreviewing(true);
+    audioEngine.markPreviewAudio(true);
     try {
       await audioEngine.speakAnnouncement({
         text: ttsText,
@@ -148,23 +149,26 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
+      audioEngine.markPreviewAudio(false);
       setIsPreviewing(false);
     }
   };
 
   const handlePreviewLibrary = async (item: LibraryAudioItem) => {
     if (previewingUrl === item.url) {
-      audioEngine.stopActiveAnnouncementAudio();
+      audioEngine.stopPreviewAudio();
       setPreviewingUrl(null);
       return;
     }
     setErrorMsg(null);
     setPreviewingUrl(item.url);
+    audioEngine.markPreviewAudio(true);
     try {
       await audioEngine.playAudioUrl(item.url);
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
+      audioEngine.markPreviewAudio(false);
       setPreviewingUrl((curr) => (curr === item.url ? null : curr));
     }
   };
@@ -210,7 +214,7 @@ export const AnnouncementModal: React.FC<AnnouncementModalProps> = ({
       finalFileName = selectedLibItem.title;
     }
 
-    audioEngine.stopActiveAnnouncementAudio();
+    audioEngine.stopPreviewAudio();
 
     onSave({
       id: editingItem?.id,

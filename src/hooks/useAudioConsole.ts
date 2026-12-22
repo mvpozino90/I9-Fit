@@ -84,12 +84,15 @@ export function useAudioConsole() {
   const [spotifyState, setSpotifyState] = useState<SpotifyPlaybackState | null>(null);
   const spotifyPlayerRef = useRef<SpotifyPlayerInstance | null>(null);
 
-  // Audio ducking state
+  // Audio ducking & standby queue state
   const [activeAnnouncement, setActiveAnnouncement] = useState<Announcement | null>(null);
+  const [queuedAnnouncements, setQueuedAnnouncements] = useState<Announcement[]>([]);
   const [duckingPhase, setDuckingPhase] = useState<DuckingPhase>('idle');
   const [effectiveVolumePct, setEffectiveVolumePct] = useState<number>(settings.masterVolumePct);
   const queueRef = useRef<QueuedAnnouncement[]>([]);
+  const activeAnnouncementRef = useRef<Announcement | null>(null);
   const processingRef = useRef<boolean>(false);
+  const abortedRef = useRef<boolean>(false);
 
   // Keep refs updated for async ducking pipeline & scheduler
   const settingsRef = useRef(settings);
@@ -375,16 +378,86 @@ export function useAudioConsole() {
     [setLogs]
   );
 
+  const BROADCAST_LOCK_KEY = 'i9fit_bangu_broadcast_lock_v1';
+  const TAB_ID_REF = useRef<string>(`tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+  const syncQueueState = useCallback(() => {
+    setQueuedAnnouncements(queueRef.current.map((q) => q.announcement));
+  }, []);
+
+  const acquireCrossTabLock = useCallback((): boolean => {
+    try {
+      const raw = window.localStorage.getItem(BROADCAST_LOCK_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { owner: string; expiresAt: number };
+        if (parsed.owner !== TAB_ID_REF.current && parsed.expiresAt > Date.now()) {
+          return false;
+        }
+      }
+      window.localStorage.setItem(
+        BROADCAST_LOCK_KEY,
+        JSON.stringify({
+          owner: TAB_ID_REF.current,
+          expiresAt: Date.now() + 90_000,
+        })
+      );
+      return true;
+    } catch {
+      return true;
+    }
+  }, []);
+
+  const renewCrossTabLock = useCallback(() => {
+    try {
+      window.localStorage.setItem(
+        BROADCAST_LOCK_KEY,
+        JSON.stringify({
+          owner: TAB_ID_REF.current,
+          expiresAt: Date.now() + 90_000,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const releaseCrossTabLock = useCallback(() => {
+    try {
+      const raw = window.localStorage.getItem(BROADCAST_LOCK_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { owner: string };
+        if (parsed.owner !== TAB_ID_REF.current) return;
+      }
+      window.localStorage.removeItem(BROADCAST_LOCK_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   /**
-   * Core sequential Audio Ducking pipeline.
+   * Core sequential Audio Ducking & Standby Queue pipeline.
+   * Ducks/pauses music ONCE at the start of the batch, plays every queued
+   * announcement strictly one after another with a short gap, and restores
+   * music only once after the entire standby queue is empty.
    */
   const processQueue = useCallback(async () => {
     if (processingRef.current) return;
-    const nextItem = queueRef.current.shift();
-    if (!nextItem) return;
+    if (queueRef.current.length === 0) return;
+
+    // Cross-tab guard: if another open reception tab is currently speaking,
+    // stay in standby and wait until it finishes before starting our queue.
+    if (!acquireCrossTabLock()) {
+      window.setTimeout(() => {
+        if (!processingRef.current && queueRef.current.length > 0) {
+          void processQueue();
+        }
+      }, 1000);
+      return;
+    }
 
     processingRef.current = true;
-    const { announcement, mode } = nextItem;
+    abortedRef.current = false;
+
     const cfg = settingsRef.current;
     const originalMaster = cfg.masterVolumePct;
     const shouldPauseMusic = Boolean(
@@ -398,18 +471,6 @@ export function useAudioConsole() {
       ? 0
       : Math.max(0.01, (originalMaster * cfg.duckingVolumePct) / 10000);
 
-    setActiveAnnouncement(announcement);
-    setDuckingPhase('ducking_down');
-    setEffectiveVolumePct(duckedPct);
-
-    // Update lastTriggeredAt immediately for interval stability
-    const triggeredTime = Date.now();
-    setAnnouncements((prev) =>
-      prev.map((item) =>
-        item.id === announcement.id ? { ...item, lastTriggeredAt: triggeredTime } : item
-      )
-    );
-
     pausedForAnnouncementRef.current = {
       spotify: false,
       demo: false,
@@ -419,114 +480,149 @@ export function useAudioConsole() {
     let usedSpotifyWebApiVolume = false;
     let spotifyApiOriginalVolumePct = originalMaster;
     let spotifyApiDeviceId: string | null = null;
+    let musicDuckingApplied = false;
+
+    const lockHeartbeat = window.setInterval(renewCrossTabLock, 15_000);
 
     try {
-      // 1. Smoothly fade music down (and pause cleanly if configured)
-      audioEngine.rampDemoVolume(duckedLinear, cfg.duckFadeMs);
+      while (queueRef.current.length > 0 && !abortedRef.current) {
+        const nextItem = queueRef.current.shift()!;
+        syncQueueState();
 
-      if (cfg.demoMode) {
-        if (shouldPauseMusic && demoPlayingRef.current) {
-          pausedForAnnouncementRef.current.demo = true;
-          setDemoPlaying(false);
-          audioEngine.stopDemoMusic();
-        }
-      } else {
-        const player = spotifyPlayerRef.current;
-        const token = await getValidAccessToken().catch(() => '');
-        const sdkState = player ? await player.getCurrentState().catch(() => null) : null;
+        const { announcement, mode } = nextItem;
+        activeAnnouncementRef.current = announcement;
+        setActiveAnnouncement(announcement);
 
-        if (sdkState) {
-          // Active playback is inside this browser's Web Playback SDK
-          await rampSpotifyVolume(player, originalLinear, duckedLinear, cfg.duckFadeMs);
+        // Update lastTriggeredAt immediately so scheduler won't re-fire it
+        const triggeredTime = Date.now();
+        setAnnouncements((prev) =>
+          prev.map((item) =>
+            item.id === announcement.id ? { ...item, lastTriggeredAt: triggeredTime } : item
+          )
+        );
 
-          if (shouldPauseMusic && !sdkState.paused) {
-            pausedForAnnouncementRef.current.spotify = true;
-            try {
-              await player!.pause();
-            } catch {
-              // Fallback to Web API if SDK pause fails
-              if (token) {
-                await pauseSpotifyWebApi(token, spotifyDeviceIdRef.current);
-                pausedForAnnouncementRef.current.usedWebApi = true;
-                pausedForAnnouncementRef.current.apiDeviceId = spotifyDeviceIdRef.current;
-              }
+        // 1. Duck or pause music ONLY ONCE for the entire standby sequence
+        if (!musicDuckingApplied) {
+          musicDuckingApplied = true;
+          setDuckingPhase('ducking_down');
+          setEffectiveVolumePct(duckedPct);
+          audioEngine.rampDemoVolume(duckedLinear, cfg.duckFadeMs);
+
+          if (cfg.demoMode) {
+            if (shouldPauseMusic && demoPlayingRef.current) {
+              pausedForAnnouncementRef.current.demo = true;
+              setDemoPlaying(false);
+              audioEngine.stopDemoMusic();
             }
-          }
-        } else if (token) {
-          // Fallback: Spotify might be playing on Spotify Desktop / another Connect device
-          const apiState = await fetchActivePlaybackState(token).catch(() => null);
-          if (apiState?.is_playing) {
-            spotifyApiDeviceId = apiState.device?.id ?? null;
-            if (typeof apiState.device?.volume_percent === 'number') {
-              spotifyApiOriginalVolumePct = apiState.device.volume_percent;
-            }
-            if (shouldPauseMusic) {
-              const paused = await pauseSpotifyWebApi(token, spotifyApiDeviceId);
-              if (paused) {
+          } else {
+            const player = spotifyPlayerRef.current;
+            const token = await getValidAccessToken().catch(() => '');
+            const sdkState = player ? await player.getCurrentState().catch(() => null) : null;
+
+            if (sdkState) {
+              await rampSpotifyVolume(player, originalLinear, duckedLinear, cfg.duckFadeMs);
+
+              if (shouldPauseMusic && !sdkState.paused) {
                 pausedForAnnouncementRef.current.spotify = true;
-                pausedForAnnouncementRef.current.usedWebApi = true;
-                pausedForAnnouncementRef.current.apiDeviceId = spotifyApiDeviceId;
+                try {
+                  await player!.pause();
+                } catch {
+                  if (token) {
+                    await pauseSpotifyWebApi(token, spotifyDeviceIdRef.current);
+                    pausedForAnnouncementRef.current.usedWebApi = true;
+                    pausedForAnnouncementRef.current.apiDeviceId = spotifyDeviceIdRef.current;
+                  }
+                }
               }
-            } else {
-              const targetApiVol = Math.round(
-                (spotifyApiOriginalVolumePct * cfg.duckingVolumePct) / 100
-              );
-              usedSpotifyWebApiVolume = await setSpotifyWebApiVolume(
-                token,
-                targetApiVol,
-                spotifyApiDeviceId
-              );
+            } else if (token) {
+              const apiState = await fetchActivePlaybackState(token).catch(() => null);
+              if (apiState?.is_playing) {
+                spotifyApiDeviceId = apiState.device?.id ?? null;
+                if (typeof apiState.device?.volume_percent === 'number') {
+                  spotifyApiOriginalVolumePct = apiState.device.volume_percent;
+                }
+                if (shouldPauseMusic) {
+                  const paused = await pauseSpotifyWebApi(token, spotifyApiDeviceId);
+                  if (paused) {
+                    pausedForAnnouncementRef.current.spotify = true;
+                    pausedForAnnouncementRef.current.usedWebApi = true;
+                    pausedForAnnouncementRef.current.apiDeviceId = spotifyApiDeviceId;
+                  }
+                } else {
+                  const targetApiVol = Math.round(
+                    (spotifyApiOriginalVolumePct * cfg.duckingVolumePct) / 100
+                  );
+                  usedSpotifyWebApiVolume = await setSpotifyWebApiVolume(
+                    token,
+                    targetApiVol,
+                    spotifyApiDeviceId
+                  );
+                }
+              }
+            } else if (player) {
+              await rampSpotifyVolume(player, originalLinear, duckedLinear, cfg.duckFadeMs);
+              if (shouldPauseMusic) {
+                await player.pause().catch(() => undefined);
+              }
             }
           }
-        } else if (player) {
-          // No token available, still attempt local SDK ramp + pause
-          await rampSpotifyVolume(player, originalLinear, duckedLinear, cfg.duckFadeMs);
-          if (shouldPauseMusic) {
-            await player.pause().catch(() => undefined);
+        }
+
+        if (abortedRef.current) break;
+
+        try {
+          // 2. Optional reception chime before each announcement
+          if (settingsRef.current.chimeEnabled) {
+            setDuckingPhase('chime');
+            await audioEngine.playReceptionChime(settingsRef.current.chimeVolumePct);
           }
+
+          if (abortedRef.current) break;
+
+          // 3. Play library MP3, uploaded audio, or speak pt-BR TTS
+          audioEngine.markPreviewAudio(false);
+          setDuckingPhase('speaking');
+          if (announcement.sourceType === 'library' && announcement.libraryAudioUrl) {
+            await audioEngine.playAudioUrl(announcement.libraryAudioUrl);
+          } else if (announcement.sourceType === 'file' && announcement.audioFileId) {
+            await audioEngine.playUploadedAudio(announcement.audioFileId);
+          } else {
+            await audioEngine.speakAnnouncement({
+              text: announcement.ttsText,
+              voiceURI: announcement.ttsVoiceURI,
+              rate: announcement.ttsRate,
+              pitch: announcement.ttsPitch,
+            });
+          }
+
+          appendLog({
+            announcementId: announcement.id,
+            title: announcement.title,
+            triggeredAt: triggeredTime,
+            triggerMode: mode,
+            sourceType: announcement.sourceType,
+            status: 'completed',
+          });
+        } catch (err) {
+          appendLog({
+            announcementId: announcement.id,
+            title: announcement.title,
+            triggeredAt: triggeredTime,
+            triggerMode: mode,
+            sourceType: announcement.sourceType,
+            status: 'error',
+            detail: (err as Error).message,
+          });
+        }
+
+        // Clean breathing gap before playing the next standby announcement
+        if (queueRef.current.length > 0 && !abortedRef.current) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 1200));
         }
       }
-
-      // 2. Optional reception chime
-      if (cfg.chimeEnabled) {
-        setDuckingPhase('chime');
-        await audioEngine.playReceptionChime(cfg.chimeVolumePct);
-      }
-
-      // 3. Play library MP3, uploaded audio, or speak pt-BR TTS
-      setDuckingPhase('speaking');
-      if (announcement.sourceType === 'library' && announcement.libraryAudioUrl) {
-        await audioEngine.playAudioUrl(announcement.libraryAudioUrl);
-      } else if (announcement.sourceType === 'file' && announcement.audioFileId) {
-        await audioEngine.playUploadedAudio(announcement.audioFileId);
-      } else {
-        await audioEngine.speakAnnouncement({
-          text: announcement.ttsText,
-          voiceURI: announcement.ttsVoiceURI,
-          rate: announcement.ttsRate,
-          pitch: announcement.ttsPitch,
-        });
-      }
-
-      appendLog({
-        announcementId: announcement.id,
-        title: announcement.title,
-        triggeredAt: triggeredTime,
-        triggerMode: mode,
-        sourceType: announcement.sourceType,
-        status: 'completed',
-      });
-    } catch (err) {
-      appendLog({
-        announcementId: announcement.id,
-        title: announcement.title,
-        triggeredAt: triggeredTime,
-        triggerMode: mode,
-        sourceType: announcement.sourceType,
-        status: 'error',
-        detail: (err as Error).message,
-      });
     } finally {
+      window.clearInterval(lockHeartbeat);
+
       // 4. Smoothly restore music back to master level (and resume if we paused it)
       setDuckingPhase('restoring');
       const restoreTarget = settingsRef.current.masterVolumePct;
@@ -584,33 +680,51 @@ export function useAudioConsole() {
         usedWebApi: false,
         apiDeviceId: null,
       };
-      setDuckingPhase('idle');
+      activeAnnouncementRef.current = null;
       setActiveAnnouncement(null);
+      setDuckingPhase('idle');
       processingRef.current = false;
+      abortedRef.current = false;
+      syncQueueState();
+      releaseCrossTabLock();
 
+      // Safety check: if a new announcement arrived right during restoration
       if (queueRef.current.length > 0) {
         void processQueue();
       }
     }
-  }, [appendLog, setAnnouncements, getValidAccessToken]);
+  }, [
+    acquireCrossTabLock,
+    renewCrossTabLock,
+    releaseCrossTabLock,
+    syncQueueState,
+    appendLog,
+    setAnnouncements,
+    getValidAccessToken,
+  ]);
 
   const triggerAnnouncement = useCallback(
     (announcement: Announcement, mode: 'auto' | 'manual' = 'manual') => {
-      // Avoid duplicate queued copies of the same announcement
+      // Never queue the same announcement that is already playing or already in standby
+      const isPlayingSame = activeAnnouncementRef.current?.id === announcement.id;
       const alreadyQueued = queueRef.current.some(
         (q) => q.announcement.id === announcement.id
       );
-      if (alreadyQueued) return;
+      if (isPlayingSame || alreadyQueued) return;
+
       queueRef.current.push({ announcement, mode });
+      syncQueueState();
       void processQueue();
     },
-    [processQueue]
+    [processQueue, syncQueueState]
   );
 
   const stopActiveAnnouncement = useCallback(() => {
+    abortedRef.current = true;
     queueRef.current = [];
+    syncQueueState();
     audioEngine.stopActiveAnnouncementAudio();
-  }, []);
+  }, [syncQueueState]);
 
   // 1-second precision clock + automatic announcement scheduler
   useEffect(() => {
@@ -883,8 +997,9 @@ export function useAudioConsole() {
     clearTodayLogs,
     availableVoices,
     nextScheduled,
-    // Ducking status
+    // Ducking & standby queue status
     activeAnnouncement,
+    queuedAnnouncements,
     duckingPhase,
     effectiveVolumePct,
     triggerAnnouncement,

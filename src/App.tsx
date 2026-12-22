@@ -40,6 +40,7 @@ export default function App() {
     availableVoices,
     nextScheduled,
     activeAnnouncement,
+    queuedAnnouncements,
     duckingPhase,
     effectiveVolumePct,
     triggerAnnouncement,
@@ -208,6 +209,12 @@ export default function App() {
                     <h2 className="font-display text-2xl sm:text-3xl font-bold text-white truncate">
                       {activeAnnouncement.title}
                     </h2>
+                    {queuedAnnouncements.length > 0 && (
+                      <span className="text-xs text-amber-200/90 mt-0.5 truncate">
+                        Em standby ({queuedAnnouncements.length}):{' '}
+                        {queuedAnnouncements.map((q) => q.title).join(', ')}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <button
@@ -462,20 +469,24 @@ export default function App() {
               </div>
             ) : (
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                {filteredAnnouncements.map((item) => (
-                  <AnnouncementCard
-                    key={item.id}
-                    announcement={item}
-                    nowMs={nowMs}
-                    globalPaused={settings.globalPaused}
-                    isPlayingNow={activeAnnouncement?.id === item.id}
-                    onToggleEnabled={toggleAnnouncementEnabled}
-                    onTestNow={(ann) => triggerAnnouncement(ann, 'manual')}
-                    onStopNow={stopActiveAnnouncement}
-                    onEdit={openEditModal}
-                    onDelete={deleteAnnouncement}
-                  />
-                ))}
+                {filteredAnnouncements.map((item) => {
+                  const queueIdx = queuedAnnouncements.findIndex((q) => q.id === item.id);
+                  return (
+                    <AnnouncementCard
+                      key={item.id}
+                      announcement={item}
+                      nowMs={nowMs}
+                      globalPaused={settings.globalPaused}
+                      isPlayingNow={activeAnnouncement?.id === item.id}
+                      standbyPosition={queueIdx >= 0 ? queueIdx + 1 : undefined}
+                      onToggleEnabled={toggleAnnouncementEnabled}
+                      onTestNow={(ann) => triggerAnnouncement(ann, 'manual')}
+                      onStopNow={stopActiveAnnouncement}
+                      onEdit={openEditModal}
+                      onDelete={deleteAnnouncement}
+                    />
+                  );
+                })}
               </div>
             )}
           </section>

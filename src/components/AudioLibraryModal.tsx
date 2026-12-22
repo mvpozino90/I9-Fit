@@ -21,7 +21,7 @@ export const AudioLibraryModal: React.FC<AudioLibraryModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
-      audioEngine.stopActiveAnnouncementAudio();
+      audioEngine.stopPreviewAudio();
       setPreviewingId(null);
     }
   }, [isOpen]);
@@ -30,20 +30,22 @@ export const AudioLibraryModal: React.FC<AudioLibraryModalProps> = ({
 
   const handlePreview = async (item: LibraryAudioItem) => {
     if (previewingId === item.id) {
-      audioEngine.stopActiveAnnouncementAudio();
+      audioEngine.stopPreviewAudio();
       setPreviewingId(null);
       return;
     }
     setPreviewingId(item.id);
+    audioEngine.markPreviewAudio(true);
     try {
       await audioEngine.playAudioUrl(item.url);
     } finally {
+      audioEngine.markPreviewAudio(false);
       setPreviewingId((curr) => (curr === item.id ? null : curr));
     }
   };
 
   const handleBroadcastNow = (item: LibraryAudioItem) => {
-    audioEngine.stopActiveAnnouncementAudio();
+    audioEngine.stopPreviewAudio();
     setPreviewingId(null);
     const adHoc: Announcement = {
       id: item.id,

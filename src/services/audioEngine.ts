@@ -206,6 +206,14 @@ class AudioEngine {
         return;
       }
 
+      // Guarantee no MP3/WAV audio overlaps with speech synthesis
+      if (this.activeAudioEl) {
+        this.activeAudioEl.onended = null;
+        this.activeAudioEl.onerror = null;
+        this.activeAudioEl.pause();
+        this.activeAudioEl = null;
+      }
+
       try {
         window.speechSynthesis.cancel();
       } catch {
@@ -282,7 +290,17 @@ class AudioEngine {
    */
   public playAudioUrl(url: string): Promise<void> {
     return new Promise((resolve, reject) => {
+      // Guarantee no speech synthesis overlaps with MP3/WAV audio
+      if ('speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
       if (this.activeAudioEl) {
+        this.activeAudioEl.onended = null;
+        this.activeAudioEl.onerror = null;
         this.activeAudioEl.pause();
         this.activeAudioEl = null;
       }
@@ -323,7 +341,17 @@ class AudioEngine {
     }
 
     return new Promise((resolve, reject) => {
+      // Guarantee no speech synthesis overlaps with uploaded MP3/WAV audio
+      if ('speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
       if (this.activeAudioEl) {
+        this.activeAudioEl.onended = null;
+        this.activeAudioEl.onerror = null;
         this.activeAudioEl.pause();
         this.activeAudioEl = null;
       }
@@ -355,14 +383,38 @@ class AudioEngine {
     });
   }
 
+  private isPreviewActive = false;
+
+  /**
+   * Stops any currently active speech or HTML audio element.
+   */
   public stopActiveAnnouncementAudio(): void {
+    this.isPreviewActive = false;
     if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore cancel errors
+      }
     }
     if (this.activeAudioEl) {
+      this.activeAudioEl.onended = null;
+      this.activeAudioEl.onerror = null;
       this.activeAudioEl.pause();
       this.activeAudioEl = null;
     }
+  }
+
+  /**
+   * Stops audio ONLY if it was started by a modal preview (never cancels a live broadcast).
+   */
+  public stopPreviewAudio(): void {
+    if (!this.isPreviewActive) return;
+    this.stopActiveAnnouncementAudio();
+  }
+
+  public markPreviewAudio(isPreview: boolean): void {
+    this.isPreviewActive = isPreview;
   }
 }
 
